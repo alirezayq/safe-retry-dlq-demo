@@ -1,0 +1,14 @@
+{
+  "name": "safe-retry-dlq-demo",
+  "version": "1.0.0",
+  "description": "A local retry queue for synthetic orders, with dead letters and a redacted alert outbox.",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "engines": { "node": "^22.13.0 || ^24.0.0" },
+  "scripts": {
+    "demo": "node src/demo.mjs",
+    "test": "node --test test/*.test.mjs",
+    "workflow": "node n8n/build.mjs"
+  }
+}

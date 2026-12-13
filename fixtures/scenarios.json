@@ -1,0 +1,33 @@
+[
+  {
+    "name": "outage", "order": "order-101", "keyed": false,
+    "events": [
+      { "kind": "reject", "status": 429, "retryAfter": "2" },
+      { "kind": "reject", "status": 503 },
+      { "kind": "accept" }
+    ]
+  },
+  {
+    "name": "invalid", "order": "order-102", "keyed": false,
+    "events": [{ "kind": "reject", "status": 422 }]
+  },
+  {
+    "name": "restored", "order": "order-103", "keyed": true,
+    "events": [
+      { "kind": "reject", "status": 503 },
+      { "kind": "reject", "status": 503 },
+      { "kind": "reject", "status": 503 },
+      { "kind": "reject", "status": 503 },
+      { "kind": "redrive" },
+      { "kind": "accept" }
+    ]
+  },
+  {
+    "name": "lost ACK, keyed", "order": "order-104", "keyed": true,
+    "events": [{ "kind": "lose_ack" }, { "kind": "accept" }]
+  },
+  {
+    "name": "lost ACK, plain", "order": "order-105", "keyed": false,
+    "events": [{ "kind": "lose_ack" }, { "kind": "reconcile" }]
+  }
+]

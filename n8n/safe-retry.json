@@ -1,0 +1,100 @@
+{
+  "name": "Safe retry | offline decision lab",
+  "active": false,
+  "nodes": [
+    {
+      "id": "3ceae668-6543-450f-8c27-0e035db7a261",
+      "name": "Run offline examples",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "8acfbb0f-d489-4c2c-90b7-143d84a8ab25",
+      "name": "Eight synthetic responses",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const cases = [\n  {\n    \"label\": \"rate limit\",\n    \"response\": {\n      \"status\": 429,\n      \"confirmedNoWrite\": true,\n      \"retryAfter\": \"2\"\n    }\n  },\n  {\n    \"label\": \"provider down\",\n    \"response\": {\n      \"status\": 503,\n      \"confirmedNoWrite\": true\n    },\n    \"attempt\": 2\n  },\n  {\n    \"label\": \"lost receipt, keyed\",\n    \"response\": {\n      \"timeout\": true\n    },\n    \"supportsKey\": true\n  },\n  {\n    \"label\": \"lost receipt, no key\",\n    \"response\": {\n      \"timeout\": true\n    }\n  },\n  {\n    \"label\": \"invalid order\",\n    \"response\": {\n      \"status\": 422,\n      \"confirmedNoWrite\": true\n    }\n  },\n  {\n    \"label\": \"budget spent\",\n    \"response\": {\n      \"status\": 503,\n      \"confirmedNoWrite\": true\n    },\n    \"attempt\": 4\n  },\n  {\n    \"label\": \"accepted\",\n    \"response\": {\n      \"status\": 201\n    }\n  },\n  {\n    \"label\": \"long hold\",\n    \"response\": {\n      \"status\": 429,\n      \"confirmedNoWrite\": true,\n      \"retryAfter\": \"121\"\n    }\n  }\n];\nreturn cases.map(item => ({ json: { now: 1800000000000, jitter: 0.5, supportsKey: false, attempt: 1, ...item } }));"
+      }
+    },
+    {
+      "id": "5147f1fb-2352-4bf8-b18d-4941504fd45a",
+      "name": "Choose retry, DLQ, park or finish",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        560,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// Pure decision logic. n8n/build.mjs embeds this exact module in a Code node.\nconst MAX_ATTEMPTS = 4; // including the first send\nconst MAX_SERVER_WAIT_MS = 60_000;\n\nfunction serverWait(raw, now) {\n  if (raw === undefined) return 0;\n  if (typeof raw !== 'string' || raw.length > 128) return null;\n  const value = raw.trim();\n  if (/^[0-9]+$/.test(value)) return Number(value) * 1000;\n  // Only canonical IMF-fixdate is supported. Reject Date.parse's loose formats.\n  const parsed = Date.parse(value);\n  if (!Number.isFinite(parsed) || new Date(parsed).toUTCString() !== value) return null;\n  return Math.max(0, parsed - now);\n}\n\nfunction plan({ response, supportsKey, attempt, now, jitter }) {\n  if (!Number.isInteger(attempt) || attempt < 1 || attempt > MAX_ATTEMPTS ||\n      !Number.isSafeInteger(now) || now < 0 || now > Number.MAX_SAFE_INTEGER - MAX_SERVER_WAIT_MS ||\n      typeof supportsKey !== 'boolean' || !Number.isFinite(jitter) || jitter < 0 || jitter >= 1) {\n    throw new RangeError('Bad retry inputs');\n  }\n\n  const timeout = response?.timeout === true;\n  const status = response?.status;\n  const transient = status === 429 || status === 503;\n  // A timeout overrides conflicting response metadata. A status alone is not\n  // evidence that a remote write never happened.\n  if (!timeout && [200, 201, 204].includes(status)) {\n    return { route: 'delivered', reason: 'acknowledged' };\n  }\n  const rejected = !timeout && response?.confirmedNoWrite === true;\n  if (rejected && !transient) return { route: 'dlq', reason: 'permanent_rejection' };\n  if ((!supportsKey && !rejected) || (!timeout && !transient)) {\n    return { route: 'parked', reason: 'verify_receipt' };\n  }\n\n  const wait = serverWait(response?.retryAfter, now);\n  // Never round a long server minimum down to the local cap, even on re-drive.\n  if (wait === null || wait > MAX_SERVER_WAIT_MS) {\n    return { route: 'parked', reason: 'review_retry_after' };\n  }\n  if (attempt === MAX_ATTEMPTS) {\n    // Carry a server's minimum through an operator-approved re-drive too.\n    return { route: 'dlq', reason: 'attempt_limit', holdMs: wait };\n  }\n\n  const cap = Math.min(3000, 1000 * 2 ** (attempt - 1));\n  const delayMs = Math.max(wait, Math.floor(cap * (0.5 + jitter / 2)));\n  return { route: 'retry', reason: timeout ? 'unknown_with_key' : 'temporary', delayMs };\n}\n\nreturn $input.all().map(({json}) => ({ json: { label: json.label, ...plan(json) } }));"
+      }
+    },
+    {
+      "id": "7b7bc657-8f1b-41e4-8017-0474e2dcf083",
+      "name": "Show decisions without sending",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const cases = $input.all().map(item => item.json);\nconst counts = { retry: 0, dlq: 0, parked: 0, delivered: 0 };\nfor (const item of cases) counts[item.route]++;\nreturn [{ json: { counts, cases } }];"
+      }
+    }
+  ],
+  "connections": {
+    "Run offline examples": {
+      "main": [
+        [
+          {
+            "node": "Eight synthetic responses",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Eight synthetic responses": {
+      "main": [
+        [
+          {
+            "node": "Choose retry, DLQ, park or finish",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Choose retry, DLQ, park or finish": {
+      "main": [
+        [
+          {
+            "node": "Show decisions without sending",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
