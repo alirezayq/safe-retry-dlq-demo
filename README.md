@@ -8,6 +8,8 @@ after a rate limit, stop after a bounded number of attempts, and keep failed
 jobs in a dead-letter queue (DLQ) with one redacted local alert per stop.
 All inputs and both sides of the delivery are synthetic.
 
+![Safe Retry and DLQ 5-Scenario Demo](assets/demo.gif)
+
 ## Run it
 
 Use Node.js 22.13+ on the 22.x line or Node.js 24.x with npm. No install,
